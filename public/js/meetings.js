@@ -505,10 +505,20 @@ const Meetings = {
           <option value="team">팀회의</option><option value="etc">기타</option>
         </select></div>
       <div class="form-group"><label>예정 일시</label>
-        <div style="display:flex;gap:8px">
-          <input id="m-date" type="date" class="form-control" style="flex:1">
-          <input id="m-time" type="time" class="form-control" style="width:110px">
-        </div></div>
+        <div style="display:flex;gap:6px;align-items:center">
+          <input id="m-dt" type="datetime-local" class="form-control" style="flex:1">
+          <button type="button" onclick="
+            var v=document.getElementById('m-dt').value;
+            if(!v){document.getElementById('m-dt').blur();return;}
+            var d=new Date(v);
+            var fmt=d.getFullYear()+'년 '+(d.getMonth()+1)+'월 '+d.getDate()+'일 '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+            document.getElementById('m-dt-display').textContent=fmt;
+            document.getElementById('m-dt-display').style.display='';
+            document.getElementById('m-dt').blur();
+          " style="white-space:nowrap;padding:8px 14px;border-radius:7px;border:1px solid #2563eb;background:#2563eb;color:#fff;font-size:13px;font-weight:600;cursor:pointer;flex-shrink:0">확인</button>
+        </div>
+        <div id="m-dt-display" style="display:none;margin-top:5px;font-size:13px;color:#2563eb;font-weight:600;padding:4px 0"></div>
+      </div>
       <div class="form-group"><label>기록자</label>
         <select id="m-recorder" class="form-control">
           <option value="">선택 안함</option>
@@ -522,16 +532,14 @@ const Meetings = {
       // 값을 먼저 읽은 뒤 모달 닫기
       const title = document.getElementById('m-title')?.value.trim();
       const mType = document.getElementById('m-type')?.value;
-      const mDate = document.getElementById('m-date')?.value;
-      const mTime = document.getElementById('m-time')?.value;
+      const mDt = document.getElementById('m-dt')?.value;
       const recorder = document.getElementById('m-recorder')?.value;
       const attendee_ids = [...document.querySelectorAll('.att-chk:checked')].map(c => parseInt(c.value));
       Utils.closeModal();
       if (!title) return Utils.showToast('회의 제목을 입력하세요', 'error');
-      const scheduled_at = mDate ? `${mDate}T${mTime||'00:00'}` : null;
       try {
         const r = await API.post('/api/meetings', {
-          title, meeting_type: mType, scheduled_at, recorder_id: recorder || null, attendee_ids,
+          title, meeting_type: mType, scheduled_at: mDt || null, recorder_id: recorder || null, attendee_ids,
         });
         await this._renderDetail(r.id);
       } catch (e) { Utils.showToast('오류: ' + e.message, 'error'); }
@@ -557,10 +565,20 @@ const Meetings = {
           ${['staff','executive','team','etc'].map(v => `<option value="${v}" ${m.meeting_type===v?'selected':''}>${{staff:'전체회의',executive:'임원회의',team:'팀회의',etc:'기타'}[v]}</option>`).join('')}
         </select></div>
       <div class="form-group"><label>예정 일시</label>
-        <div style="display:flex;gap:8px">
-          <input id="me-date" type="date" class="form-control" style="flex:1" value="${existingDate}">
-          <input id="me-time" type="time" class="form-control" style="width:110px" value="${existingTime}">
-        </div></div>
+        <div style="display:flex;gap:6px;align-items:center">
+          <input id="me-dt" type="datetime-local" class="form-control" style="flex:1" value="${existingDate && existingTime ? existingDate+'T'+existingTime : existingDate ? existingDate+'T00:00' : ''}">
+          <button type="button" onclick="
+            var v=document.getElementById('me-dt').value;
+            if(!v){document.getElementById('me-dt').blur();return;}
+            var d=new Date(v);
+            var fmt=d.getFullYear()+'년 '+(d.getMonth()+1)+'월 '+d.getDate()+'일 '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0');
+            document.getElementById('me-dt-display').textContent=fmt;
+            document.getElementById('me-dt-display').style.display='';
+            document.getElementById('me-dt').blur();
+          " style="white-space:nowrap;padding:8px 14px;border-radius:7px;border:1px solid #2563eb;background:#2563eb;color:#fff;font-size:13px;font-weight:600;cursor:pointer;flex-shrink:0">확인</button>
+        </div>
+        <div id="me-dt-display" style="${existingDate ? '' : 'display:none;'}margin-top:5px;font-size:13px;color:#2563eb;font-weight:600;padding:4px 0">${existingDate && existingTime ? (() => { try { const d=new Date(existingDate+'T'+existingTime); return d.getFullYear()+'년 '+(d.getMonth()+1)+'월 '+d.getDate()+'일 '+String(d.getHours()).padStart(2,'0')+':'+String(d.getMinutes()).padStart(2,'0'); } catch { return ''; } })() : ''}</div>
+      </div>
       <div class="form-group"><label>기록자</label>
         <select id="me-recorder" class="form-control">
           <option value="">선택 안함</option>
@@ -573,12 +591,11 @@ const Meetings = {
     `, async () => {
       const title = document.getElementById('me-title')?.value.trim();
       const mType = document.getElementById('me-type')?.value;
-      const mDate = document.getElementById('me-date')?.value;
-      const mTime = document.getElementById('me-time')?.value;
+      const mDt = document.getElementById('me-dt')?.value;
       const recorder = document.getElementById('me-recorder')?.value;
       const attendee_ids = [...document.querySelectorAll('.att-chk:checked')].map(c => parseInt(c.value));
       Utils.closeModal();
-      const scheduled_at = mDate ? `${mDate}T${mTime||'00:00'}` : null;
+      const scheduled_at = mDt || null;
       try {
         await API.put(`/api/meetings/${m.id}`, {
           title: title || m.title, meeting_type: mType, scheduled_at,
