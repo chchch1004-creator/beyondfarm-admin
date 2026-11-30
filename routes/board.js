@@ -3,6 +3,26 @@ const { getDb } = require('../db/database');
 const db = { prepare: (...a) => getDb().prepare(...a) };
 const router = express.Router();
 
+// 전체 구독자에게 푸시 발송
+async function sendPushAll(title, body, url) {
+  try {
+    const webpush = require('web-push');
+    if (!process.env.VAPID_PUBLIC_KEY) return;
+    webpush.setVapidDetails(
+      `mailto:${process.env.VAPID_EMAIL || 'admin@beyondfarm.com'}`,
+      process.env.VAPID_PUBLIC_KEY,
+      process.env.VAPID_PRIVATE_KEY
+    );
+    const subs = await getDb().prepare('SELECT endpoint, p256dh, auth FROM push_subscriptions').all();
+    await Promise.allSettled(subs.map(s =>
+      webpush.sendNotification(
+        { endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } },
+        JSON.stringify({ title, body, url })
+      )
+    ));
+  } catch {}
+}
+
 function requireLogin(req, res, next) {
   if (!req.session.user) return res.status(401).json({ error: '로그인 필요' });
   next();
@@ -68,6 +88,12 @@ router.post('/', requireLogin, async (req, res) => {
       `INSERT INTO board_posts (user_id, author_name, title, content, is_notice, notice_until, created_at, updated_at)
        VALUES (?,?,?,?,?,?,?,?)`
     ).run(req.session.user.id, req.session.user.name, title.trim(), content||'', isNotice, notice_until||null, kstNow(), kstNow());
+
+    // 푸시 알림
+    const pushTitle = isNotice ? `📌 공지사항 — ${req.session.user.name}` : `📋 게시판 — ${req.session.user.name}`;
+    const pushBody  = title.trim().slice(0, 80);
+    sendPushAll(pushTitle, pushBody, '/board').catch(() => {});
+
     res.json({ id: result.lastInsertRowid });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
