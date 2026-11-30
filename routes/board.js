@@ -90,9 +90,7 @@ router.post('/', requireLogin, async (req, res) => {
     ).run(req.session.user.id, req.session.user.name, title.trim(), content||'', isNotice, notice_until||null, kstNow(), kstNow());
 
     // 푸시 알림
-    const pushTitle = isNotice ? `📌 공지사항 — ${req.session.user.name}` : `📋 게시판 — ${req.session.user.name}`;
-    const pushBody  = title.trim().slice(0, 80);
-    sendPushAll(pushTitle, pushBody, '/board').catch(() => {});
+    sendPushAll(`📋 게시판 — ${req.session.user.name}`, title.trim().slice(0, 80), '/board').catch(() => {});
 
     res.json({ id: result.lastInsertRowid });
   } catch (e) { res.status(500).json({ error: e.message }); }
