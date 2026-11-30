@@ -504,7 +504,11 @@ const Meetings = {
           <option value="staff">전체회의</option><option value="executive">임원회의</option>
           <option value="team">팀회의</option><option value="etc">기타</option>
         </select></div>
-      <div class="form-group"><label>예정 일시</label><input id="m-date" type="datetime-local" class="form-control"></div>
+      <div class="form-group"><label>예정 일시</label>
+        <div style="display:flex;gap:8px">
+          <input id="m-date" type="date" class="form-control" style="flex:1">
+          <input id="m-time" type="time" class="form-control" style="width:110px">
+        </div></div>
       <div class="form-group"><label>기록자</label>
         <select id="m-recorder" class="form-control">
           <option value="">선택 안함</option>
@@ -515,17 +519,19 @@ const Meetings = {
           ${empOpts || '<span style="color:#94a3b8;font-size:13px">직원이 없습니다</span>'}
         </div></div>
     `, async () => {
-      Utils.closeModal();
+      // 값을 먼저 읽은 뒤 모달 닫기
       const title = document.getElementById('m-title')?.value.trim();
-      if (!title) return Utils.showToast('회의 제목을 입력하세요', 'error');
+      const mType = document.getElementById('m-type')?.value;
+      const mDate = document.getElementById('m-date')?.value;
+      const mTime = document.getElementById('m-time')?.value;
+      const recorder = document.getElementById('m-recorder')?.value;
       const attendee_ids = [...document.querySelectorAll('.att-chk:checked')].map(c => parseInt(c.value));
+      Utils.closeModal();
+      if (!title) return Utils.showToast('회의 제목을 입력하세요', 'error');
+      const scheduled_at = mDate ? `${mDate}T${mTime||'00:00'}` : null;
       try {
         const r = await API.post('/api/meetings', {
-          title,
-          meeting_type: document.getElementById('m-type').value,
-          scheduled_at: document.getElementById('m-date').value || null,
-          recorder_id: document.getElementById('m-recorder').value || null,
-          attendee_ids,
+          title, meeting_type: mType, scheduled_at, recorder_id: recorder || null, attendee_ids,
         });
         await this._renderDetail(r.id);
       } catch (e) { Utils.showToast('오류: ' + e.message, 'error'); }
@@ -536,10 +542,12 @@ const Meetings = {
   _openEditModal() {
     const m = this._current;
     let attendeeIds = [];
-    try { attendeeIds = JSON.parse(m.attendee_ids || '[]'); } catch {}
+    try { attendeeIds = JSON.parse(m.attendee_ids || '[]').map(Number); } catch {}
+    const existingDate = (m.scheduled_at || '').slice(0, 10);
+    const existingTime = (m.scheduled_at || '').slice(11, 16);
     const empOpts = this._employees.map(e =>
       `<label style="display:flex;align-items:center;gap:8px;padding:5px 0;cursor:pointer">
-        <input type="checkbox" class="att-chk" value="${e.id}" ${attendeeIds.includes(e.id)||attendeeIds.includes(String(e.id))?'checked':''}> ${this._esc(e.name)}
+        <input type="checkbox" class="att-chk" value="${e.id}" ${attendeeIds.includes(e.id)?'checked':''}> ${this._esc(e.name)}
         ${e.department ? `<span style="font-size:11px;color:#94a3b8">${this._esc(e.department)}</span>` : ''}
       </label>`).join('');
     Utils.modal('회의 수정', `
@@ -548,7 +556,11 @@ const Meetings = {
         <select id="me-type" class="form-control">
           ${['staff','executive','team','etc'].map(v => `<option value="${v}" ${m.meeting_type===v?'selected':''}>${{staff:'전체회의',executive:'임원회의',team:'팀회의',etc:'기타'}[v]}</option>`).join('')}
         </select></div>
-      <div class="form-group"><label>예정 일시</label><input id="me-date" type="datetime-local" class="form-control" value="${(m.scheduled_at||'').slice(0,16)}"></div>
+      <div class="form-group"><label>예정 일시</label>
+        <div style="display:flex;gap:8px">
+          <input id="me-date" type="date" class="form-control" style="flex:1" value="${existingDate}">
+          <input id="me-time" type="time" class="form-control" style="width:110px" value="${existingTime}">
+        </div></div>
       <div class="form-group"><label>기록자</label>
         <select id="me-recorder" class="form-control">
           <option value="">선택 안함</option>
@@ -559,16 +571,18 @@ const Meetings = {
           ${empOpts}
         </div></div>
     `, async () => {
-      Utils.closeModal();
+      const title = document.getElementById('me-title')?.value.trim();
+      const mType = document.getElementById('me-type')?.value;
+      const mDate = document.getElementById('me-date')?.value;
+      const mTime = document.getElementById('me-time')?.value;
+      const recorder = document.getElementById('me-recorder')?.value;
       const attendee_ids = [...document.querySelectorAll('.att-chk:checked')].map(c => parseInt(c.value));
+      Utils.closeModal();
+      const scheduled_at = mDate ? `${mDate}T${mTime||'00:00'}` : null;
       try {
         await API.put(`/api/meetings/${m.id}`, {
-          title: document.getElementById('me-title').value.trim() || m.title,
-          meeting_type: document.getElementById('me-type').value,
-          scheduled_at: document.getElementById('me-date').value || null,
-          status: m.status,
-          attendee_ids,
-          recorder_id: document.getElementById('me-recorder').value || null,
+          title: title || m.title, meeting_type: mType, scheduled_at,
+          status: m.status, attendee_ids, recorder_id: recorder || null,
           view_scope: JSON.parse(m.view_scope || '[]'),
         });
         await this._renderDetail(m.id);
