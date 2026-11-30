@@ -34,8 +34,10 @@ const Meetings = {
         <h2 style="font-size:18px;font-weight:700;color:#1e293b;margin:0">📝 회의록</h2>
         ${isAdmin ? `<button class="btn btn-primary btn-sm" onclick="Meetings._openCreateModal()" style="font-size:13px">+ 회의 등록</button>` : ''}
       </div>
+      ${isAdmin ? '<div id="summary-cards" style="margin-bottom:16px"></div>' : ''}
       <div id="meetings-list"></div>`;
     this._renderListItems();
+    if (isAdmin) this._loadSummary();
   },
 
   _renderListItems() {
@@ -69,6 +71,40 @@ const Meetings = {
           </div>
         </div>`;
     }).join('');
+  },
+
+  // ── 대표 요약 카드 ────────────────────────────────────────────────
+  async _loadSummary() {
+    const el = document.getElementById('summary-cards');
+    if (!el) return;
+    try {
+      const s = await API.get('/api/meetings/admin/summary');
+      const cards = [
+        { label: '이번주 회의', value: s.week_meetings, color: '#2563eb', icon: '📅' },
+        { label: '진행중 업무', value: s.active_tasks, color: '#f59e0b', icon: '📋' },
+        { label: '지연 업무', value: s.overdue_tasks, color: '#ef4444', icon: '⚠️' },
+      ];
+      el.innerHTML = `
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:4px">
+          ${cards.map(c => `
+            <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;border-top:3px solid ${c.color}">
+              <div style="font-size:11px;color:#94a3b8;margin-bottom:4px">${c.icon} ${c.label}</div>
+              <div style="font-size:22px;font-weight:800;color:${c.color}">${c.value}</div>
+            </div>`).join('')}
+        </div>
+        ${s.by_assignee.length ? `
+        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px">
+          <div style="font-size:12px;font-weight:700;color:#475569;margin-bottom:8px">👤 담당자별 업무 현황</div>
+          <div style="display:flex;flex-wrap:wrap;gap:8px">
+            ${s.by_assignee.map(p => {
+              const overdueTag = p.overdue > 0 ? `<span style="font-size:10px;color:#ef4444;font-weight:700"> ⚠️${p.overdue}</span>` : '';
+              return `<div style="font-size:12px;padding:4px 10px;border-radius:20px;background:#f8fafc;border:1px solid #e2e8f0;color:#374151">
+                <b>${this._esc(p.name)}</b> <span style="color:#94a3b8">${p.done}/${p.total}</span>${overdueTag}
+              </div>`;
+            }).join('')}
+          </div>
+        </div>` : ''}`;
+    } catch {}
   },
 
   // ── 상세: 메모장 + 업무 ────────────────────────────────────────────
@@ -451,13 +487,22 @@ const Meetings = {
     const sc = { pending:'#64748b', acknowledged:'#2563eb', in_progress:'#f59e0b', completed:'#16a34a', support_needed:'#ef4444', cancelled:'#94a3b8' };
     const sl = { pending:'대기', acknowledged:'확인됨', in_progress:'진행중', completed:'완료', support_needed:'지원요청', cancelled:'취소' };
     const isAdmin = ['admin','superadmin'].includes(App.user?.role);
+    const today = new Date().toISOString().slice(0,10);
     list.innerHTML = tasks.map(t => {
       const isMine = t.assignee_id === App.user?.id;
+      const isOverdue = t.due_date && !t.due_unset && t.due_date < today && !['completed','cancelled'].includes(t.status);
       const canAck = isMine && !t.assignee_acknowledged_at && !['cancelled','acknowledged','completed'].includes(t.status);
       const dueStr = t.due_unset || !t.due_date ? '기한 없음' : t.due_date;
+      // 내 업무: 파란 왼쪽 테두리 + 연한 배경, 지연: 빨간 왼쪽 테두리
+      const borderColor = isOverdue ? '#ef4444' : (isMine ? '#2563eb' : 'transparent');
+      const bgColor = isOverdue ? '#fff5f5' : (isMine ? '#eff6ff' : 'transparent');
       return `
-        <div style="padding:9px 0;border-bottom:1px solid #f1f5f9">
-          <div style="font-size:13px;font-weight:600;color:#1e293b">${this._esc(t.title)}</div>
+        <div style="padding:9px 10px;border-bottom:1px solid #f1f5f9;border-left:3px solid ${borderColor};background:${bgColor};border-radius:0 6px 6px 0;margin-bottom:2px">
+          <div style="display:flex;align-items:center;gap:5px">
+            ${isMine ? '<span style="font-size:10px;padding:1px 6px;border-radius:8px;background:#2563eb;color:#fff;font-weight:700">내 업무</span>' : ''}
+            ${isOverdue ? '<span style="font-size:10px;padding:1px 6px;border-radius:8px;background:#ef4444;color:#fff;font-weight:700">지연</span>' : ''}
+            <span style="font-size:13px;font-weight:600;color:#1e293b">${this._esc(t.title)}</span>
+          </div>
           <div style="font-size:11px;color:#94a3b8;margin-top:3px">
             <b style="color:#475569">${this._esc(t.assignee_name||'미지정')}</b> · ${dueStr}
           </div>

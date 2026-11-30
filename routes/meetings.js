@@ -333,10 +333,12 @@ router.post('/tasks/:id/report', auth, async (req, res) => {
       `INSERT INTO meeting_task_history (task_id, changed_by, field_name, old_value, new_value) VALUES (?,?,?,?,?)`
     ).run(req.params.id, user.id, 'status', task.status, status + (comment ? ` | ${comment}` : ''));
 
-    // 지원 요청 시 관리자에게 알림
+    const admins = await db().prepare(`SELECT id FROM users WHERE role IN ('admin','superadmin')`).all();
     if (status === 'support_needed') {
-      const admins = await db().prepare(`SELECT id FROM users WHERE role IN ('admin','superadmin')`).all();
       sendPushToUsers(admins.map(a=>a.id), `🆘 지원 요청 — ${user.name}`, task.title, '/meetings').catch(() => {});
+    }
+    if (status === 'completed' && !isAdmin) {
+      sendPushToUsers(admins.map(a=>a.id), `✅ 업무 완료 — ${user.name}`, task.title, '/meetings').catch(() => {});
     }
     res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -398,6 +400,35 @@ router.get('/admin/overview', auth, async (req, res) => {
       ).all(),
     ]);
     res.json({ overdue, unacknowledged: unack, support_needed: support });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ── 대표 요약 ─────────────────────────────────────────────────────────
+router.get('/admin/summary', auth, async (req, res) => {
+  try {
+    if (!['admin','superadmin'].includes(req.session.user.role)) return res.status(403).json({ error: '관리자 권한 필요' });
+    const today = new Date().toISOString().slice(0,10);
+    const weekAgo = new Date(Date.now() - 7*24*60*60*1000).toISOString().slice(0,10);
+    const [weekMeetings, activeTasks, overdueTasks, byAssignee] = await Promise.all([
+      db().prepare(`SELECT COUNT(*) as cnt FROM meetings WHERE DATE(scheduled_at) >= ?`).get(weekAgo),
+      db().prepare(`SELECT COUNT(*) as cnt FROM meeting_tasks WHERE status NOT IN ('completed','cancelled')`).get(),
+      db().prepare(`SELECT COUNT(*) as cnt FROM meeting_tasks WHERE due_date < ? AND due_unset=0 AND status NOT IN ('completed','cancelled')`).get(today),
+      db().prepare(
+        `SELECT u.name, u.id,
+           COUNT(t.id) as total,
+           SUM(CASE WHEN t.status='completed' THEN 1 ELSE 0 END) as done,
+           SUM(CASE WHEN t.due_date < ? AND t.due_unset=0 AND t.status NOT IN ('completed','cancelled') THEN 1 ELSE 0 END) as overdue
+         FROM meeting_tasks t LEFT JOIN users u ON u.id=t.assignee_id
+         WHERE t.status NOT IN ('cancelled') AND t.assignee_id IS NOT NULL
+         GROUP BY t.assignee_id ORDER BY total DESC LIMIT 10`
+      ).all(today),
+    ]);
+    res.json({
+      week_meetings: weekMeetings.cnt,
+      active_tasks: activeTasks.cnt,
+      overdue_tasks: overdueTasks.cnt,
+      by_assignee: byAssignee,
+    });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
