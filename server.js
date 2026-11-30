@@ -56,6 +56,7 @@ app.use('/api/subscriptions', require('./routes/subscriptions'));
 app.use('/api/tasks', require('./routes/tasks'));
 app.use('/api/board', require('./routes/board'));
 app.use('/api/contacts', require('./routes/contacts'));
+app.use('/api/meetings', require('./routes/meetings'));
 
 app.get('*', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');

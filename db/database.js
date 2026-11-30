@@ -401,6 +401,65 @@ async function init() {
     updated_at TEXT DEFAULT (datetime('now','localtime'))
   )`);
 
+  // ── 회의록 ────────────────────────────────────────────────────────────
+  tables.push(`CREATE TABLE IF NOT EXISTS meetings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    title TEXT NOT NULL,
+    meeting_type TEXT NOT NULL DEFAULT 'staff',
+    scheduled_at TEXT,
+    status TEXT NOT NULL DEFAULT 'preparing',
+    attendee_ids TEXT DEFAULT '[]',
+    recorder_id INTEGER,
+    view_scope TEXT DEFAULT '[]',
+    created_by INTEGER NOT NULL,
+    created_at TEXT DEFAULT (datetime('now','localtime')),
+    updated_at TEXT DEFAULT (datetime('now','localtime'))
+  )`);
+
+  tables.push(`CREATE TABLE IF NOT EXISTS meeting_agendas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'discussing',
+    memo TEXT DEFAULT '',
+    created_at TEXT DEFAULT (datetime('now','localtime')),
+    updated_at TEXT DEFAULT (datetime('now','localtime'))
+  )`);
+
+  tables.push(`CREATE TABLE IF NOT EXISTS meeting_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    meeting_id INTEGER,
+    agenda_id INTEGER,
+    title TEXT NOT NULL,
+    description TEXT DEFAULT '',
+    assignee_id INTEGER,
+    due_date TEXT,
+    due_unset INTEGER DEFAULT 0,
+    completion_criteria TEXT DEFAULT '',
+    priority TEXT DEFAULT 'normal',
+    status TEXT DEFAULT 'pending',
+    view_scope TEXT DEFAULT 'staff_public',
+    public_description TEXT DEFAULT '',
+    confirmed_at TEXT,
+    confirmed_by INTEGER,
+    confirmed_snapshot TEXT DEFAULT '{}',
+    assignee_acknowledged_at TEXT,
+    created_by INTEGER NOT NULL,
+    created_at TEXT DEFAULT (datetime('now','localtime')),
+    updated_at TEXT DEFAULT (datetime('now','localtime'))
+  )`);
+
+  tables.push(`CREATE TABLE IF NOT EXISTS meeting_task_history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER NOT NULL,
+    changed_by INTEGER NOT NULL,
+    changed_at TEXT DEFAULT (datetime('now','localtime')),
+    field_name TEXT NOT NULL,
+    old_value TEXT,
+    new_value TEXT
+  )`);
+
   tables.push(`CREATE TABLE IF NOT EXISTS contact_fields (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     group_id INTEGER NOT NULL REFERENCES contact_groups(id) ON DELETE CASCADE,

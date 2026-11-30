@@ -21,6 +21,7 @@ const PAGES = [
   { key: 'community',             label: '커뮤니티' },
   { key: 'board',                 label: '게시판' },
   { key: 'contacts',              label: '명단관리' },
+  { key: 'meetings',              label: '회의록' },
   { key: 'subscriptions',         label: '구독 관리' },
   { key: 'corp',                  label: '법인 계정 정보' },
 ];
