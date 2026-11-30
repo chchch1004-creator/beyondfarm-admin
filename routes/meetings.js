@@ -43,14 +43,12 @@ async function sendPushToUsers(userIds, title, body, url) {
 
 // ── 회의 ─────────────────────────────────────────────────────────────
 
-// 열람 가능 여부
+// 열람 가능 여부 — 관리자 또는 참여자(attendee_ids)만 허용
 function canViewMeeting(user, meeting) {
   if (['admin','superadmin'].includes(user.role)) return true;
-  if (meeting.meeting_type === 'staff') return true;
-  // 임원 회의: view_scope에 포함된 경우만
   try {
-    const scope = JSON.parse(meeting.view_scope || '[]');
-    return scope.includes(user.id);
+    const attendees = JSON.parse(meeting.attendee_ids || '[]').map(Number);
+    return attendees.includes(user.id);
   } catch { return false; }
 }
 
