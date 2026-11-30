@@ -129,49 +129,43 @@ const Meetings = {
       <!-- 2단 레이아웃 -->
       <div id="detail-panels" style="display:grid;grid-template-columns:1fr 320px;gap:12px;align-items:start">
 
-        <!-- 왼쪽: 탭 (메모 / 음성녹취) -->
-        <div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden">
-          <!-- 탭 헤더 -->
-          <div style="display:flex;border-bottom:1px solid #e2e8f0;background:#fafafa">
-            <button id="tab-notes" onclick="Meetings._switchTab('notes')"
-              style="flex:1;padding:11px;font-size:13px;font-weight:700;border:none;border-bottom:2px solid #2563eb;background:transparent;cursor:pointer;color:#2563eb">
-              📄 메모
-            </button>
-            <button id="tab-voice" onclick="Meetings._switchTab('voice')"
-              style="flex:1;padding:11px;font-size:13px;font-weight:600;border:none;border-bottom:2px solid transparent;background:transparent;cursor:pointer;color:#94a3b8">
-              🎙️ 음성 녹취
-            </button>
-          </div>
+        <!-- 왼쪽: 메모 + 음성 녹취 (각각 독립 패널) -->
+        <div style="display:flex;flex-direction:column;gap:12px">
 
           <!-- 메모 패널 -->
-          <div id="panel-notes">
-            <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 14px;border-bottom:1px solid #f1f5f9">
-              <span id="notes-status" style="font-size:11px;color:#94a3b8"></span>
-              ${isAdmin ? `<button onclick="Meetings._extractAgendas()"
-                style="font-size:12px;padding:5px 12px;border-radius:6px;border:1px solid #7c3aed;background:#faf5ff;cursor:pointer;color:#7c3aed;font-weight:600">
-                ✨ AI 안건 추출</button>` : ''}
+          <div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden">
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid #e2e8f0;background:#fafafa">
+              <span style="font-size:13px;font-weight:700;color:#1e293b">📄 메모</span>
+              <div style="display:flex;align-items:center;gap:8px">
+                <span id="notes-status" style="font-size:11px;color:#94a3b8"></span>
+                ${isAdmin ? `<button onclick="Meetings._extractAgendas()"
+                  style="font-size:12px;padding:5px 12px;border-radius:6px;border:1px solid #7c3aed;background:#faf5ff;cursor:pointer;color:#7c3aed;font-weight:600">
+                  ✨ AI 안건 추출</button>` : ''}
+              </div>
             </div>
             <textarea id="meeting-notes"
-              style="width:100%;min-height:400px;padding:16px;border:none;outline:none;font-size:14px;line-height:1.7;resize:vertical;font-family:inherit;color:#374151;box-sizing:border-box"
+              style="width:100%;min-height:360px;padding:16px;border:none;outline:none;font-size:14px;line-height:1.7;resize:vertical;font-family:inherit;color:#374151;box-sizing:border-box"
               placeholder="회의 내용을 자유롭게 메모하세요.&#10;&#10;결정사항, 아이디어, 참고사항 등을 기록하면&#10;AI 안건 추출로 정리할 수 있습니다."
               oninput="Meetings._scheduleNoteSave()">${this._esc(m.notes||'')}</textarea>
           </div>
 
           <!-- 음성 녹취 패널 -->
-          <div id="panel-voice" style="display:none">
-            <!-- 안내 + 녹음 컨트롤 -->
-            <div style="padding:10px 14px;border-bottom:1px solid #f1f5f9;background:#f8fafc">
-              <div style="font-size:12px;color:#475569;margin-bottom:8px">
-                💡 <b>각자 본인 계정으로 접속</b>해서 녹음하면 화자가 자동으로 구분됩니다.<br>
-                <span style="color:#94a3b8;font-size:11px">지금 말하는 사람: <b style="color:#2563eb">${this._esc(App.user?.name||'')}</b></span>
+          <div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden">
+            <div style="padding:10px 14px;border-bottom:1px solid #e2e8f0;background:#fafafa">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+                <span style="font-size:13px;font-weight:700;color:#1e293b">🎙️ 음성 녹취</span>
+                <div style="display:flex;align-items:center;gap:10px">
+                  <button id="btn-rec" onclick="Meetings._toggleRecording()"
+                    style="font-size:13px;padding:7px 18px;border-radius:8px;border:1px solid #e2e8f0;background:#f8fafc;cursor:pointer;color:#475569;font-weight:600">
+                    🎙️ 녹음 시작
+                  </button>
+                  <span id="rec-timer" style="font-size:13px;font-weight:700;color:#94a3b8;font-variant-numeric:tabular-nums">00:00:00</span>
+                  <span id="rec-state" style="font-size:11px;color:#94a3b8"></span>
+                </div>
               </div>
-              <div style="display:flex;align-items:center;gap:10px">
-                <button id="btn-rec" onclick="Meetings._toggleRecording()"
-                  style="font-size:13px;padding:7px 18px;border-radius:8px;border:1px solid #e2e8f0;background:#f8fafc;cursor:pointer;color:#475569;font-weight:600">
-                  🎙️ 녹음 시작
-                </button>
-                <span id="rec-timer" style="font-size:13px;font-weight:700;color:#94a3b8;font-variant-numeric:tabular-nums">00:00:00</span>
-                <span id="rec-state" style="font-size:11px;color:#94a3b8"></span>
+              <div style="font-size:12px;color:#475569">
+                💡 <b>각자 본인 계정으로 접속</b>해서 녹음하면 화자가 자동으로 구분됩니다.
+                <span style="color:#94a3b8;margin-left:6px">지금 말하는 사람: <b style="color:#2563eb">${this._esc(App.user?.name||'')}</b></span>
               </div>
             </div>
             <!-- 실시간 interim -->
@@ -180,8 +174,9 @@ const Meetings = {
             </div>
             <!-- 녹취록 (읽기 전용, 실시간) -->
             <div id="transcript-area"
-              style="min-height:320px;max-height:480px;overflow-y:auto;padding:12px 14px;font-size:13px;line-height:1.8;color:#374151"></div>
+              style="min-height:280px;max-height:400px;overflow-y:auto;padding:12px 14px;font-size:13px;line-height:1.8;color:#374151"></div>
           </div>
+
         </div>
 
         <!-- 오른쪽: 업무 + 안건 -->
@@ -229,8 +224,7 @@ const Meetings = {
     };
     ws.onerror = () => {};
     ws.onclose = () => {
-      // 녹취 패널이 열려있을 때만 재연결
-      if (this._current?.id === meetingId && document.getElementById('panel-voice')?.style.display !== 'none') {
+      if (this._current?.id === meetingId) {
         setTimeout(() => this._connectTranscriptWs(meetingId), 3000);
       }
     };
@@ -238,19 +232,6 @@ const Meetings = {
 
   _disconnectTranscriptWs() {
     if (this._wsHandler) { try { this._wsHandler.close(); } catch {} this._wsHandler = null; }
-  },
-
-  // ── 탭 전환 ────────────────────────────────────────────────────────
-  _switchTab(tab) {
-    const isNotes = tab === 'notes';
-    document.getElementById('panel-notes').style.display = isNotes ? '' : 'none';
-    document.getElementById('panel-voice').style.display = isNotes ? 'none' : '';
-    document.getElementById('tab-notes').style.borderBottomColor = isNotes ? '#2563eb' : 'transparent';
-    document.getElementById('tab-notes').style.color = isNotes ? '#2563eb' : '#94a3b8';
-    document.getElementById('tab-notes').style.fontWeight = isNotes ? '700' : '600';
-    document.getElementById('tab-voice').style.borderBottomColor = isNotes ? 'transparent' : '#2563eb';
-    document.getElementById('tab-voice').style.color = isNotes ? '#94a3b8' : '#2563eb';
-    document.getElementById('tab-voice').style.fontWeight = isNotes ? '600' : '700';
   },
 
   // ── 녹취 항목 렌더 ────────────────────────────────────────────────
