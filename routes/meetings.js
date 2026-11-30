@@ -104,7 +104,10 @@ router.get('/:id', auth, async (req, res) => {
        LEFT JOIN users u ON u.id = t.assignee_id
        WHERE t.meeting_id=? ORDER BY t.created_at`
     ).all(meeting.id);
-    res.json({ ...meeting, agendas, tasks });
+    const entries = await db().prepare(
+      `SELECT * FROM meeting_transcript_entries WHERE meeting_id=? ORDER BY recorded_at, id`
+    ).all(meeting.id);
+    res.json({ ...meeting, agendas, tasks, entries });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -139,12 +142,19 @@ router.put('/:id/notes', auth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// 음성 녹취 저장
-router.put('/:id/transcript', auth, async (req, res) => {
+// 음성 녹취 항목 추가 (각 기기에서 최종 인식된 텍스트를 저장)
+router.post('/:id/transcript/entries', auth, async (req, res) => {
   try {
-    const { transcript } = req.body;
-    await db().prepare(`UPDATE meetings SET transcript=?, updated_at=? WHERE id=?`).run(JSON.stringify(transcript ?? []), kst(), req.params.id);
-    res.json({ ok: true });
+    const user = req.session.user;
+    const { text, recorded_at } = req.body;
+    if (!text?.trim()) return res.status(400).json({ error: '텍스트 없음' });
+    const r = await db().prepare(
+      `INSERT INTO meeting_transcript_entries (meeting_id, user_id, speaker_name, text, recorded_at) VALUES (?,?,?,?,?)`
+    ).run(req.params.id, user.id, user.name, text.trim(), recorded_at || kst());
+    const entry = { id: r.lastInsertRowid, meeting_id: parseInt(req.params.id), user_id: user.id, speaker_name: user.name, text: text.trim(), recorded_at: recorded_at || kst() };
+    // WebSocket으로 실시간 브로드캐스트
+    if (global.wsBroadcast) global.wsBroadcast({ type: 'meeting_transcript', entry });
+    res.json({ ok: true, entry });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 

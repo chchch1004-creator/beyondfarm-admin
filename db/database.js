@@ -572,6 +572,14 @@ async function init() {
     "ALTER TABLE contacts ADD COLUMN custom_values TEXT DEFAULT '{}'",
     "ALTER TABLE meetings ADD COLUMN notes TEXT DEFAULT ''",
     "ALTER TABLE meetings ADD COLUMN transcript TEXT DEFAULT '[]'",
+    `CREATE TABLE IF NOT EXISTS meeting_transcript_entries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL,
+      speaker_name TEXT NOT NULL,
+      text TEXT NOT NULL,
+      recorded_at TEXT NOT NULL
+    )`,
   ];
   for (const sql of newCols) {
     try { await client.execute({ sql, args: [] }); } catch {}

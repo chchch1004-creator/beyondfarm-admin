@@ -1,16 +1,14 @@
-// meetings.js v20261130d
+// meetings.js v20261130e
 const Meetings = {
   _meetings: [],
   _current: null,
   _employees: [],
   _notesTimer: null,
-  _transcriptTimer: null,
   _speechRec: null,
   _recording: false,
   _recStartTime: null,
   _recTimerInterval: null,
-  _currentSpeaker: null,   // { id, name }
-  _transcript: [],          // [{speaker, text, time}]
+  _wsHandler: null,
 
   async render(params = {}) {
     const content = document.getElementById('content');
@@ -78,6 +76,7 @@ const Meetings = {
     const wrap = document.getElementById('meetings-wrap');
     wrap.innerHTML = `<div style="text-align:center;padding:40px;color:#94a3b8">불러오는 중…</div>`;
     this._stopRecording();
+    this._disconnectTranscriptWs();
     clearTimeout(this._notesTimer);
     let m;
     try { m = await API.get(`/api/meetings/${meetingId}`); }
@@ -160,25 +159,26 @@ const Meetings = {
 
           <!-- 음성 녹취 패널 -->
           <div id="panel-voice" style="display:none">
-            <!-- 화자 선택 -->
+            <!-- 안내 + 녹음 컨트롤 -->
             <div style="padding:10px 14px;border-bottom:1px solid #f1f5f9;background:#f8fafc">
-              <div style="font-size:11px;color:#94a3b8;margin-bottom:6px;font-weight:600">말하는 사람 선택 후 녹음 시작</div>
-              <div id="speaker-btns" style="display:flex;gap:6px;flex-wrap:wrap"></div>
-            </div>
-            <!-- 녹음 컨트롤 -->
-            <div style="padding:10px 14px;border-bottom:1px solid #f1f5f9;display:flex;align-items:center;gap:10px">
-              <button id="btn-rec" onclick="Meetings._toggleRecording()"
-                style="font-size:13px;padding:7px 18px;border-radius:8px;border:1px solid #e2e8f0;background:#f8fafc;cursor:pointer;color:#475569;font-weight:600">
-                🎙️ 녹음 시작
-              </button>
-              <span id="rec-timer" style="font-size:13px;font-weight:700;color:#94a3b8;font-variant-numeric:tabular-nums">00:00:00</span>
-              <span id="rec-state" style="font-size:11px;color:#94a3b8"></span>
+              <div style="font-size:12px;color:#475569;margin-bottom:8px">
+                💡 <b>각자 본인 계정으로 접속</b>해서 녹음하면 화자가 자동으로 구분됩니다.<br>
+                <span style="color:#94a3b8;font-size:11px">지금 말하는 사람: <b style="color:#2563eb">${this._esc(App.user?.name||'')}</b></span>
+              </div>
+              <div style="display:flex;align-items:center;gap:10px">
+                <button id="btn-rec" onclick="Meetings._toggleRecording()"
+                  style="font-size:13px;padding:7px 18px;border-radius:8px;border:1px solid #e2e8f0;background:#f8fafc;cursor:pointer;color:#475569;font-weight:600">
+                  🎙️ 녹음 시작
+                </button>
+                <span id="rec-timer" style="font-size:13px;font-weight:700;color:#94a3b8;font-variant-numeric:tabular-nums">00:00:00</span>
+                <span id="rec-state" style="font-size:11px;color:#94a3b8"></span>
+              </div>
             </div>
             <!-- 실시간 interim -->
             <div id="rec-interim-wrap" style="display:none;padding:6px 14px;background:#fef3c7;border-bottom:1px solid #fde68a;font-size:12px;color:#92400e;font-style:italic">
-              <span id="rec-speaker-label"></span> <span id="rec-interim"></span>
+              <b id="rec-speaker-label">${this._esc(App.user?.name||'')}</b>: <span id="rec-interim"></span>
             </div>
-            <!-- 녹취록 (읽기 전용) -->
+            <!-- 녹취록 (읽기 전용, 실시간) -->
             <div id="transcript-area"
               style="min-height:320px;max-height:480px;overflow-y:auto;padding:12px 14px;font-size:13px;line-height:1.8;color:#374151"></div>
           </div>
@@ -207,10 +207,37 @@ const Meetings = {
       document.getElementById('detail-panels').style.gridTemplateColumns = '1fr';
     }
 
-    this._buildSpeakerBtns(attendees);
-    this._renderTranscript();
+    this._renderEntries(m.entries || []);
     this._renderTasks(m.tasks || []);
     this._renderAgendas(m.agendas || []);
+    this._connectTranscriptWs(m.id);
+  },
+
+  // ── WebSocket — 녹취 실시간 수신 ───────────────────────────────────
+  _connectTranscriptWs(meetingId) {
+    this._disconnectTranscriptWs();
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${proto}://${location.host}`);
+    this._wsHandler = ws;
+    ws.onmessage = (e) => {
+      try {
+        const data = JSON.parse(e.data);
+        if (data.type !== 'meeting_transcript') return;
+        if (data.entry.meeting_id !== meetingId) return;
+        this._appendEntryToView(data.entry);
+      } catch {}
+    };
+    ws.onerror = () => {};
+    ws.onclose = () => {
+      // 녹취 패널이 열려있을 때만 재연결
+      if (this._current?.id === meetingId && document.getElementById('panel-voice')?.style.display !== 'none') {
+        setTimeout(() => this._connectTranscriptWs(meetingId), 3000);
+      }
+    };
+  },
+
+  _disconnectTranscriptWs() {
+    if (this._wsHandler) { try { this._wsHandler.close(); } catch {} this._wsHandler = null; }
   },
 
   // ── 탭 전환 ────────────────────────────────────────────────────────
@@ -226,72 +253,53 @@ const Meetings = {
     document.getElementById('tab-voice').style.fontWeight = isNotes ? '600' : '700';
   },
 
-  // ── 화자 버튼 ──────────────────────────────────────────────────────
-  _buildSpeakerBtns(attendees) {
-    const wrap = document.getElementById('speaker-btns');
-    if (!wrap) return;
-    if (!attendees.length) {
-      wrap.innerHTML = '<span style="font-size:12px;color:#94a3b8">참여자를 먼저 설정하세요 (회의 수정)</span>';
-      return;
+  // ── 녹취 항목 렌더 ────────────────────────────────────────────────
+  _speakerColors: {},
+  _speakerColorIdx: 0,
+  _colorPalette: ['#2563eb','#16a34a','#dc2626','#9333ea','#ea580c','#0891b2','#b45309','#0f766e'],
+
+  _getSpeakerColor(name) {
+    if (!this._speakerColors[name]) {
+      this._speakerColors[name] = this._colorPalette[this._speakerColorIdx++ % this._colorPalette.length];
     }
-    // 참여자 없으면 화자1~N 기본값
-    const speakers = attendees.length
-      ? attendees
-      : Array.from({length: 3}, (_, i) => ({ id: i+1, name: `화자${i+1}` }));
-    this._currentSpeaker = speakers[0];
-    wrap.innerHTML = speakers.map((s, i) => {
-      const active = i === 0;
-      return `<button id="spk-${s.id}" onclick="Meetings._selectSpeaker(${s.id},'${this._esc(s.name)}')"
-        style="font-size:12px;padding:5px 14px;border-radius:20px;border:2px solid ${active?'#2563eb':'#e2e8f0'};
-               background:${active?'#2563eb':'#f8fafc'};color:${active?'#fff':'#64748b'};cursor:pointer;font-weight:600;transition:.15s">
-        ${this._esc(s.name)}</button>`;
-    }).join('');
+    return this._speakerColors[name];
   },
 
-  _selectSpeaker(id, name) {
-    this._currentSpeaker = { id, name };
-    document.querySelectorAll('[id^="spk-"]').forEach(b => {
-      const mine = b.id === `spk-${id}`;
-      b.style.borderColor = mine ? '#2563eb' : '#e2e8f0';
-      b.style.background = mine ? '#2563eb' : '#f8fafc';
-      b.style.color = mine ? '#fff' : '#64748b';
-    });
-  },
-
-  // ── 녹취록 렌더 ────────────────────────────────────────────────────
-  _renderTranscript() {
+  _renderEntries(entries) {
+    // 색상 초기화
+    this._speakerColors = {};
+    this._speakerColorIdx = 0;
     const area = document.getElementById('transcript-area');
     if (!area) return;
-    if (!this._transcript.length) {
-      area.innerHTML = '<div style="color:#94a3b8;text-align:center;padding:40px 0;font-size:13px">녹음 시작 후 말하면 여기에 녹취록이 쌓입니다</div>';
+    if (!entries.length) {
+      area.innerHTML = '<div style="color:#94a3b8;text-align:center;padding:40px 0;font-size:13px">각자 본인 기기에서 녹음 시작 후<br>말하면 여기에 쌓입니다</div>';
       return;
     }
-    // 화자별 색상
-    const colors = ['#2563eb','#16a34a','#dc2626','#9333ea','#ea580c','#0891b2'];
-    const speakerColors = {};
-    let colorIdx = 0;
-    const getColor = (name) => {
-      if (!speakerColors[name]) speakerColors[name] = colors[colorIdx++ % colors.length];
-      return speakerColors[name];
-    };
-    area.innerHTML = this._transcript.map(entry => {
-      const color = getColor(entry.speaker);
-      return `<div style="margin-bottom:10px">
-        <span style="font-size:11px;font-weight:700;color:${color};margin-right:6px">${this._esc(entry.speaker)}</span>
-        <span style="font-size:10px;color:#94a3b8">${entry.time||''}</span>
-        <div style="margin-top:2px;padding-left:4px;border-left:2px solid ${color}22;color:#374151;font-size:13px;line-height:1.6">${this._esc(entry.text)}</div>
-      </div>`;
-    }).join('');
+    area.innerHTML = entries.map(e => this._entryHtml(e)).join('');
     area.scrollTop = area.scrollHeight;
   },
 
-  // ── 녹취록 자동저장 ────────────────────────────────────────────────
-  _scheduleTranscriptSave() {
-    clearTimeout(this._transcriptTimer);
-    this._transcriptTimer = setTimeout(async () => {
-      if (!this._current) return;
-      try { await API.put(`/api/meetings/${this._current.id}/transcript`, { transcript: this._transcript }); } catch {}
-    }, 2000);
+  _entryHtml(e) {
+    const color = this._getSpeakerColor(e.speaker_name);
+    const time = (e.recorded_at||'').slice(11,19);
+    return `<div style="margin-bottom:10px">
+      <span style="font-size:11px;font-weight:700;color:${color}">${this._esc(e.speaker_name)}</span>
+      <span style="font-size:10px;color:#cbd5e1;margin-left:6px">${time}</span>
+      <div style="margin-top:3px;padding-left:8px;border-left:3px solid ${color}44;color:#374151;font-size:13px;line-height:1.6">${this._esc(e.text)}</div>
+    </div>`;
+  },
+
+  _appendEntryToView(entry) {
+    const area = document.getElementById('transcript-area');
+    if (!area) return;
+    // 빈 상태 메시지 제거
+    if (area.querySelector('div[style*="color:#94a3b8"]') && !area.querySelector('[data-entry]')) {
+      area.innerHTML = '';
+    }
+    const div = document.createElement('div');
+    div.innerHTML = this._entryHtml(entry);
+    area.appendChild(div.firstElementChild);
+    area.scrollTop = area.scrollHeight;
   },
 
   // ── 노트 자동저장 ──────────────────────────────────────────────────
@@ -329,16 +337,13 @@ const Meetings = {
     this._recording = true;
     this._recStartTime = Date.now();
 
-    // 타이머
+    // 경과 타이머
     clearInterval(this._recTimerInterval);
     this._recTimerInterval = setInterval(() => {
       const el = document.getElementById('rec-timer');
       if (!el) return;
       const s = Math.floor((Date.now() - this._recStartTime) / 1000);
-      const h = String(Math.floor(s/3600)).padStart(2,'0');
-      const m = String(Math.floor((s%3600)/60)).padStart(2,'0');
-      const sec = String(s%60).padStart(2,'0');
-      el.textContent = `${h}:${m}:${sec}`;
+      el.textContent = `${String(Math.floor(s/3600)).padStart(2,'0')}:${String(Math.floor((s%3600)/60)).padStart(2,'0')}:${String(s%60).padStart(2,'0')}`;
       el.style.color = '#dc2626';
     }, 1000);
 
@@ -347,7 +352,9 @@ const Meetings = {
     const st = document.getElementById('rec-state');
     if (st) st.textContent = '🔴 녹음 중';
 
+    const myName = App.user?.name || '화자';
     let pendingFinal = '';
+
     rec.onresult = (e) => {
       let interimText = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -355,38 +362,39 @@ const Meetings = {
         if (e.results[i].isFinal) pendingFinal += t;
         else interimText = t;
       }
-      // interim 표시
+      // interim 미리보기
       const iw = document.getElementById('rec-interim-wrap');
-      const il = document.getElementById('rec-speaker-label');
       const ii = document.getElementById('rec-interim');
       if (interimText) {
         if (iw) iw.style.display = '';
-        if (il) il.textContent = `[${this._currentSpeaker?.name||'화자'}]`;
         if (ii) ii.textContent = interimText;
       } else {
         if (iw) iw.style.display = 'none';
       }
-      // final → transcript에 추가
+      // 확정 텍스트 → 서버 저장 (WebSocket으로 전체 기기에 브로드캐스트)
       if (pendingFinal) {
-        const now = new Date().toLocaleTimeString('ko-KR', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
-        this._transcript.push({ speaker: this._currentSpeaker?.name || '화자', text: pendingFinal.trim(), time: now });
+        const text = pendingFinal.trim();
         pendingFinal = '';
-        this._renderTranscript();
-        this._scheduleTranscriptSave();
+        const now = new Date().toISOString().replace('T', ' ').slice(0, 19);
+        // 본인 화면에 즉시 표시
+        this._appendEntryToView({ speaker_name: myName, text, recorded_at: now });
+        // 서버에 저장 (다른 기기에 ws 브로드캐스트)
+        API.post(`/api/meetings/${this._current.id}/transcript/entries`, { text, recorded_at: now }).catch(() => {});
       }
     };
 
-    rec.onerror = (e) => {
-      const st = document.getElementById('rec-state');
-      if (st) st.textContent = `오류: ${e.error}`;
-      if (e.error === 'not-allowed') { this._stopRecording(); return; }
-      // 그 외 오류는 재시작 시도
+    rec.onerror = (ev) => {
+      if (ev.error === 'not-allowed') { this._stopRecording(); return; }
+      // 그 외(네트워크, no-speech 등)는 onend에서 재시작
     };
     rec.onend = () => {
       if (!this._recording) return;
       const st = document.getElementById('rec-state');
       if (st) st.textContent = '🔄 재연결 중...';
-      setTimeout(() => { if (this._recording) { try { rec.start(); if (st) st.textContent = '🔴 녹음 중'; } catch {} } }, 500);
+      setTimeout(() => {
+        if (!this._recording) return;
+        try { rec.start(); if (st) st.textContent = '🔴 녹음 중'; } catch {}
+      }, 500);
     };
     rec.start();
   },
