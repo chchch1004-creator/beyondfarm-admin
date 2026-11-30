@@ -12,7 +12,8 @@ const Meetings = {
     content.innerHTML = `<div id="meetings-wrap" style="max-width:1100px;margin:0 auto;padding:16px 12px"></div>`;
     try {
       const raw = await API.get('/api/employees');
-      this._employees = Array.isArray(raw) ? raw : (raw.employees || []);
+      const all = Array.isArray(raw) ? raw : (raw.employees || []);
+      this._employees = all.filter(e => e.status !== 'inactive');
     } catch { this._employees = []; }
     if (params.meetingId) await this._renderDetail(params.meetingId);
     else await this._renderList();
