@@ -571,6 +571,7 @@ async function init() {
     "ALTER TABLE task_templates ADD COLUMN departments TEXT",
     "ALTER TABLE contacts ADD COLUMN custom_values TEXT DEFAULT '{}'",
     "ALTER TABLE meetings ADD COLUMN notes TEXT DEFAULT ''",
+    "ALTER TABLE meetings ADD COLUMN transcript TEXT DEFAULT '[]'",
   ];
   for (const sql of newCols) {
     try { await client.execute({ sql, args: [] }); } catch {}

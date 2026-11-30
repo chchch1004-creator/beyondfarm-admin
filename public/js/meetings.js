@@ -1,11 +1,16 @@
-// meetings.js v20261130b
+// meetings.js v20261130d
 const Meetings = {
   _meetings: [],
   _current: null,
   _employees: [],
   _notesTimer: null,
+  _transcriptTimer: null,
   _speechRec: null,
   _recording: false,
+  _recStartTime: null,
+  _recTimerInterval: null,
+  _currentSpeaker: null,   // { id, name }
+  _transcript: [],          // [{speaker, text, time}]
 
   async render(params = {}) {
     const content = document.getElementById('content');
@@ -87,17 +92,20 @@ const Meetings = {
     const sl = { preparing:'준비중', in_progress:'진행중', completed:'완료' };
     const sc = { preparing:'#64748b', in_progress:'#2563eb', completed:'#16a34a' };
 
-    // 참여자 칩
-    let attendeeChips = '';
+    // 참여자 목록
+    let attendees = [];
     try {
       const ids = JSON.parse(m.attendee_ids || '[]');
-      attendeeChips = ids.map(id => {
-        const e = this._employees.find(e => e.id == id);
-        return e ? `<span style="background:#f1f5f9;border-radius:20px;padding:3px 10px;font-size:12px;color:#475569">${this._esc(e.name)}</span>` : '';
-      }).join('');
+      attendees = ids.map(id => this._employees.find(e => e.id == id)).filter(Boolean);
     } catch {}
+    const attendeeChips = attendees.map(e =>
+      `<span style="background:#f1f5f9;border-radius:20px;padding:3px 10px;font-size:12px;color:#475569">${this._esc(e.name)}</span>`
+    ).join('');
 
-    // 상태 버튼
+    // transcript 로드
+    try { this._transcript = JSON.parse(m.transcript || '[]'); } catch { this._transcript = []; }
+    this._currentSpeaker = attendees[0] || null;
+
     const statusBtns = isAdmin ? Object.entries(sl).map(([s, l]) =>
       `<button onclick="Meetings._setStatus('${s}')"
         style="font-size:11px;padding:4px 12px;border-radius:6px;border:1px solid ${m.status===s?sc[s]:'#e2e8f0'};
@@ -122,35 +130,61 @@ const Meetings = {
       <!-- 2단 레이아웃 -->
       <div id="detail-panels" style="display:grid;grid-template-columns:1fr 320px;gap:12px;align-items:start">
 
-        <!-- 왼쪽: 메모장 -->
+        <!-- 왼쪽: 탭 (메모 / 음성녹취) -->
         <div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden">
-          <!-- 노트 툴바 -->
-          <div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-bottom:1px solid #f1f5f9;background:#fafafa">
-            <span style="font-size:13px;font-weight:700;color:#1e293b">📄 회의 노트</span>
-            <div style="display:flex;gap:6px;align-items:center">
+          <!-- 탭 헤더 -->
+          <div style="display:flex;border-bottom:1px solid #e2e8f0;background:#fafafa">
+            <button id="tab-notes" onclick="Meetings._switchTab('notes')"
+              style="flex:1;padding:11px;font-size:13px;font-weight:700;border:none;border-bottom:2px solid #2563eb;background:transparent;cursor:pointer;color:#2563eb">
+              📄 메모
+            </button>
+            <button id="tab-voice" onclick="Meetings._switchTab('voice')"
+              style="flex:1;padding:11px;font-size:13px;font-weight:600;border:none;border-bottom:2px solid transparent;background:transparent;cursor:pointer;color:#94a3b8">
+              🎙️ 음성 녹취
+            </button>
+          </div>
+
+          <!-- 메모 패널 -->
+          <div id="panel-notes">
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 14px;border-bottom:1px solid #f1f5f9">
               <span id="notes-status" style="font-size:11px;color:#94a3b8"></span>
-              <button id="btn-rec" onclick="Meetings._toggleRecording()"
-                style="font-size:12px;padding:5px 12px;border-radius:6px;border:1px solid #e2e8f0;background:#f8fafc;cursor:pointer;color:#475569;display:flex;align-items:center;gap:5px">
-                🎙️ 음성 입력
-              </button>
               ${isAdmin ? `<button onclick="Meetings._extractAgendas()"
                 style="font-size:12px;padding:5px 12px;border-radius:6px;border:1px solid #7c3aed;background:#faf5ff;cursor:pointer;color:#7c3aed;font-weight:600">
-                ✨ AI 안건 추출
-              </button>` : ''}
+                ✨ AI 안건 추출</button>` : ''}
             </div>
+            <textarea id="meeting-notes"
+              style="width:100%;min-height:400px;padding:16px;border:none;outline:none;font-size:14px;line-height:1.7;resize:vertical;font-family:inherit;color:#374151;box-sizing:border-box"
+              placeholder="회의 내용을 자유롭게 메모하세요.&#10;&#10;결정사항, 아이디어, 참고사항 등을 기록하면&#10;AI 안건 추출로 정리할 수 있습니다."
+              oninput="Meetings._scheduleNoteSave()">${this._esc(m.notes||'')}</textarea>
           </div>
-          <!-- 음성 상태 표시 -->
-          <div id="rec-status" style="display:none;padding:6px 14px;background:#fef3c7;border-bottom:1px solid #fde68a;font-size:12px;color:#92400e">
-            🔴 녹음 중... <span id="rec-interim" style="color:#92400e;font-style:italic"></span>
+
+          <!-- 음성 녹취 패널 -->
+          <div id="panel-voice" style="display:none">
+            <!-- 화자 선택 -->
+            <div style="padding:10px 14px;border-bottom:1px solid #f1f5f9;background:#f8fafc">
+              <div style="font-size:11px;color:#94a3b8;margin-bottom:6px;font-weight:600">말하는 사람 선택 후 녹음 시작</div>
+              <div id="speaker-btns" style="display:flex;gap:6px;flex-wrap:wrap"></div>
+            </div>
+            <!-- 녹음 컨트롤 -->
+            <div style="padding:10px 14px;border-bottom:1px solid #f1f5f9;display:flex;align-items:center;gap:10px">
+              <button id="btn-rec" onclick="Meetings._toggleRecording()"
+                style="font-size:13px;padding:7px 18px;border-radius:8px;border:1px solid #e2e8f0;background:#f8fafc;cursor:pointer;color:#475569;font-weight:600">
+                🎙️ 녹음 시작
+              </button>
+              <span id="rec-timer" style="font-size:13px;font-weight:700;color:#94a3b8;font-variant-numeric:tabular-nums">00:00:00</span>
+              <span id="rec-state" style="font-size:11px;color:#94a3b8"></span>
+            </div>
+            <!-- 실시간 interim -->
+            <div id="rec-interim-wrap" style="display:none;padding:6px 14px;background:#fef3c7;border-bottom:1px solid #fde68a;font-size:12px;color:#92400e;font-style:italic">
+              <span id="rec-speaker-label"></span> <span id="rec-interim"></span>
+            </div>
+            <!-- 녹취록 (읽기 전용) -->
+            <div id="transcript-area"
+              style="min-height:320px;max-height:480px;overflow-y:auto;padding:12px 14px;font-size:13px;line-height:1.8;color:#374151"></div>
           </div>
-          <!-- 텍스트 영역 -->
-          <textarea id="meeting-notes"
-            style="width:100%;min-height:420px;padding:16px;border:none;outline:none;font-size:14px;line-height:1.7;resize:vertical;font-family:inherit;color:#374151;box-sizing:border-box"
-            placeholder="회의 내용을 자유롭게 입력하세요.&#10;&#10;• 누가 무슨 말을 했는지&#10;• 결정된 사항&#10;• 다음에 할 일&#10;&#10;음성 입력 버튼으로 말하면서 입력할 수도 있습니다."
-            oninput="Meetings._scheduleNoteSave()">${this._esc(m.notes||'')}</textarea>
         </div>
 
-        <!-- 오른쪽: 업무 -->
+        <!-- 오른쪽: 업무 + 안건 -->
         <div>
           <div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
@@ -159,9 +193,7 @@ const Meetings = {
             </div>
             <div id="task-list"></div>
           </div>
-
-          <!-- 안건 목록 (AI 추출 결과) -->
-          <div id="agenda-section" style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-top:10px">
+          <div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-top:10px">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
               <span style="font-size:13px;font-weight:700;color:#1e293b">📋 안건/결정사항</span>
               ${isAdmin ? `<button onclick="Meetings._openAddAgenda()" style="font-size:11px;padding:4px 10px;border:1px solid #e2e8f0;border-radius:6px;background:#f8fafc;cursor:pointer;color:#475569">+ 추가</button>` : ''}
@@ -171,13 +203,95 @@ const Meetings = {
         </div>
       </div>`;
 
-    // 모바일
     if (window.innerWidth < 760) {
       document.getElementById('detail-panels').style.gridTemplateColumns = '1fr';
     }
 
+    this._buildSpeakerBtns(attendees);
+    this._renderTranscript();
     this._renderTasks(m.tasks || []);
     this._renderAgendas(m.agendas || []);
+  },
+
+  // ── 탭 전환 ────────────────────────────────────────────────────────
+  _switchTab(tab) {
+    const isNotes = tab === 'notes';
+    document.getElementById('panel-notes').style.display = isNotes ? '' : 'none';
+    document.getElementById('panel-voice').style.display = isNotes ? 'none' : '';
+    document.getElementById('tab-notes').style.borderBottomColor = isNotes ? '#2563eb' : 'transparent';
+    document.getElementById('tab-notes').style.color = isNotes ? '#2563eb' : '#94a3b8';
+    document.getElementById('tab-notes').style.fontWeight = isNotes ? '700' : '600';
+    document.getElementById('tab-voice').style.borderBottomColor = isNotes ? 'transparent' : '#2563eb';
+    document.getElementById('tab-voice').style.color = isNotes ? '#94a3b8' : '#2563eb';
+    document.getElementById('tab-voice').style.fontWeight = isNotes ? '600' : '700';
+  },
+
+  // ── 화자 버튼 ──────────────────────────────────────────────────────
+  _buildSpeakerBtns(attendees) {
+    const wrap = document.getElementById('speaker-btns');
+    if (!wrap) return;
+    if (!attendees.length) {
+      wrap.innerHTML = '<span style="font-size:12px;color:#94a3b8">참여자를 먼저 설정하세요 (회의 수정)</span>';
+      return;
+    }
+    // 참여자 없으면 화자1~N 기본값
+    const speakers = attendees.length
+      ? attendees
+      : Array.from({length: 3}, (_, i) => ({ id: i+1, name: `화자${i+1}` }));
+    this._currentSpeaker = speakers[0];
+    wrap.innerHTML = speakers.map((s, i) => {
+      const active = i === 0;
+      return `<button id="spk-${s.id}" onclick="Meetings._selectSpeaker(${s.id},'${this._esc(s.name)}')"
+        style="font-size:12px;padding:5px 14px;border-radius:20px;border:2px solid ${active?'#2563eb':'#e2e8f0'};
+               background:${active?'#2563eb':'#f8fafc'};color:${active?'#fff':'#64748b'};cursor:pointer;font-weight:600;transition:.15s">
+        ${this._esc(s.name)}</button>`;
+    }).join('');
+  },
+
+  _selectSpeaker(id, name) {
+    this._currentSpeaker = { id, name };
+    document.querySelectorAll('[id^="spk-"]').forEach(b => {
+      const mine = b.id === `spk-${id}`;
+      b.style.borderColor = mine ? '#2563eb' : '#e2e8f0';
+      b.style.background = mine ? '#2563eb' : '#f8fafc';
+      b.style.color = mine ? '#fff' : '#64748b';
+    });
+  },
+
+  // ── 녹취록 렌더 ────────────────────────────────────────────────────
+  _renderTranscript() {
+    const area = document.getElementById('transcript-area');
+    if (!area) return;
+    if (!this._transcript.length) {
+      area.innerHTML = '<div style="color:#94a3b8;text-align:center;padding:40px 0;font-size:13px">녹음 시작 후 말하면 여기에 녹취록이 쌓입니다</div>';
+      return;
+    }
+    // 화자별 색상
+    const colors = ['#2563eb','#16a34a','#dc2626','#9333ea','#ea580c','#0891b2'];
+    const speakerColors = {};
+    let colorIdx = 0;
+    const getColor = (name) => {
+      if (!speakerColors[name]) speakerColors[name] = colors[colorIdx++ % colors.length];
+      return speakerColors[name];
+    };
+    area.innerHTML = this._transcript.map(entry => {
+      const color = getColor(entry.speaker);
+      return `<div style="margin-bottom:10px">
+        <span style="font-size:11px;font-weight:700;color:${color};margin-right:6px">${this._esc(entry.speaker)}</span>
+        <span style="font-size:10px;color:#94a3b8">${entry.time||''}</span>
+        <div style="margin-top:2px;padding-left:4px;border-left:2px solid ${color}22;color:#374151;font-size:13px;line-height:1.6">${this._esc(entry.text)}</div>
+      </div>`;
+    }).join('');
+    area.scrollTop = area.scrollHeight;
+  },
+
+  // ── 녹취록 자동저장 ────────────────────────────────────────────────
+  _scheduleTranscriptSave() {
+    clearTimeout(this._transcriptTimer);
+    this._transcriptTimer = setTimeout(async () => {
+      if (!this._current) return;
+      try { await API.put(`/api/meetings/${this._current.id}/transcript`, { transcript: this._transcript }); } catch {}
+    }, 2000);
   },
 
   // ── 노트 자동저장 ──────────────────────────────────────────────────
@@ -196,7 +310,7 @@ const Meetings = {
     }, 1500);
   },
 
-  // ── 음성 입력 ──────────────────────────────────────────────────────
+  // ── 음성 녹음 ──────────────────────────────────────────────────────
   _toggleRecording() {
     if (this._recording) this._stopRecording();
     else this._startRecording();
@@ -204,54 +318,89 @@ const Meetings = {
 
   _startRecording() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) {
-      alert('이 브라우저는 음성 인식을 지원하지 않습니다. Chrome을 사용해 주세요.');
-      return;
-    }
+    if (!SR) { alert('Chrome 브라우저를 사용해 주세요. (음성 인식 미지원)'); return; }
+
     const rec = new SR();
     rec.lang = 'ko-KR';
     rec.continuous = true;
     rec.interimResults = true;
+    rec.maxAlternatives = 1;
     this._speechRec = rec;
     this._recording = true;
+    this._recStartTime = Date.now();
+
+    // 타이머
+    clearInterval(this._recTimerInterval);
+    this._recTimerInterval = setInterval(() => {
+      const el = document.getElementById('rec-timer');
+      if (!el) return;
+      const s = Math.floor((Date.now() - this._recStartTime) / 1000);
+      const h = String(Math.floor(s/3600)).padStart(2,'0');
+      const m = String(Math.floor((s%3600)/60)).padStart(2,'0');
+      const sec = String(s%60).padStart(2,'0');
+      el.textContent = `${h}:${m}:${sec}`;
+      el.style.color = '#dc2626';
+    }, 1000);
 
     const btn = document.getElementById('btn-rec');
-    const recStatus = document.getElementById('rec-status');
-    const interim = document.getElementById('rec-interim');
-    if (btn) { btn.textContent = '⏹️ 중지'; btn.style.background = '#fef2f2'; btn.style.borderColor = '#fca5a5'; btn.style.color = '#dc2626'; }
-    if (recStatus) recStatus.style.display = '';
+    if (btn) { btn.textContent = '⏹️ 녹음 중지'; btn.style.background = '#fef2f2'; btn.style.borderColor = '#fca5a5'; btn.style.color = '#dc2626'; }
+    const st = document.getElementById('rec-state');
+    if (st) st.textContent = '🔴 녹음 중';
 
-    let finalText = '';
+    let pendingFinal = '';
     rec.onresult = (e) => {
       let interimText = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
         const t = e.results[i][0].transcript;
-        if (e.results[i].isFinal) finalText += t + '\n';
+        if (e.results[i].isFinal) pendingFinal += t;
         else interimText = t;
       }
-      if (interim) interim.textContent = interimText;
-      if (finalText) {
-        const ta = document.getElementById('meeting-notes');
-        if (ta) {
-          const sep = ta.value && !ta.value.endsWith('\n') ? '\n' : '';
-          ta.value += sep + finalText;
-          finalText = '';
-          this._scheduleNoteSave();
-        }
+      // interim 표시
+      const iw = document.getElementById('rec-interim-wrap');
+      const il = document.getElementById('rec-speaker-label');
+      const ii = document.getElementById('rec-interim');
+      if (interimText) {
+        if (iw) iw.style.display = '';
+        if (il) il.textContent = `[${this._currentSpeaker?.name||'화자'}]`;
+        if (ii) ii.textContent = interimText;
+      } else {
+        if (iw) iw.style.display = 'none';
+      }
+      // final → transcript에 추가
+      if (pendingFinal) {
+        const now = new Date().toLocaleTimeString('ko-KR', {hour:'2-digit',minute:'2-digit',second:'2-digit'});
+        this._transcript.push({ speaker: this._currentSpeaker?.name || '화자', text: pendingFinal.trim(), time: now });
+        pendingFinal = '';
+        this._renderTranscript();
+        this._scheduleTranscriptSave();
       }
     };
-    rec.onerror = () => this._stopRecording();
-    rec.onend = () => { if (this._recording) rec.start(); }; // 계속 인식
+
+    rec.onerror = (e) => {
+      const st = document.getElementById('rec-state');
+      if (st) st.textContent = `오류: ${e.error}`;
+      if (e.error === 'not-allowed') { this._stopRecording(); return; }
+      // 그 외 오류는 재시작 시도
+    };
+    rec.onend = () => {
+      if (!this._recording) return;
+      const st = document.getElementById('rec-state');
+      if (st) st.textContent = '🔄 재연결 중...';
+      setTimeout(() => { if (this._recording) { try { rec.start(); if (st) st.textContent = '🔴 녹음 중'; } catch {} } }, 500);
+    };
     rec.start();
   },
 
   _stopRecording() {
     this._recording = false;
+    clearInterval(this._recTimerInterval);
     if (this._speechRec) { try { this._speechRec.stop(); } catch {} this._speechRec = null; }
     const btn = document.getElementById('btn-rec');
-    const recStatus = document.getElementById('rec-status');
-    if (btn) { btn.textContent = '🎙️ 음성 입력'; btn.style.background = '#f8fafc'; btn.style.borderColor = '#e2e8f0'; btn.style.color = '#475569'; }
-    if (recStatus) recStatus.style.display = 'none';
+    if (btn) { btn.textContent = '🎙️ 녹음 시작'; btn.style.background = '#f8fafc'; btn.style.borderColor = '#e2e8f0'; btn.style.color = '#475569'; }
+    const st = document.getElementById('rec-state');
+    if (st) st.textContent = '중지됨';
+    const iw = document.getElementById('rec-interim-wrap');
+    if (iw) iw.style.display = 'none';
   },
 
   // ── AI 안건 추출 ───────────────────────────────────────────────────

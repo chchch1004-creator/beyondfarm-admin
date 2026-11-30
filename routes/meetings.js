@@ -139,6 +139,15 @@ router.put('/:id/notes', auth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// 음성 녹취 저장
+router.put('/:id/transcript', auth, async (req, res) => {
+  try {
+    const { transcript } = req.body;
+    await db().prepare(`UPDATE meetings SET transcript=?, updated_at=? WHERE id=?`).run(JSON.stringify(transcript ?? []), kst(), req.params.id);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // AI 안건 추출
 router.post('/:id/extract-agendas', auth, async (req, res) => {
   try {
