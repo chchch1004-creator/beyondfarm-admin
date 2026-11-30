@@ -130,6 +130,62 @@ router.delete('/:id', auth, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
+// 회의 노트 저장 (자동저장용)
+router.put('/:id/notes', auth, async (req, res) => {
+  try {
+    const { notes } = req.body;
+    await db().prepare(`UPDATE meetings SET notes=?, updated_at=? WHERE id=?`).run(notes ?? '', kst(), req.params.id);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// AI 안건 추출
+router.post('/:id/extract-agendas', auth, async (req, res) => {
+  try {
+    const meeting = await db().prepare('SELECT * FROM meetings WHERE id=?').get(req.params.id);
+    if (!meeting) return res.status(404).json({ error: '회의를 찾을 수 없습니다' });
+    const notes = meeting.notes || '';
+    if (!notes.trim()) return res.status(400).json({ error: '노트 내용이 없습니다' });
+
+    let agendas = [];
+    if (process.env.ANTHROPIC_API_KEY) {
+      // Claude API로 안건 추출
+      const https = require('https');
+      const payload = JSON.stringify({
+        model: 'claude-haiku-4-5',
+        max_tokens: 1024,
+        messages: [{
+          role: 'user',
+          content: `다음 회의 노트에서 주요 안건/결정사항/액션아이템을 한국어로 추출해주세요. JSON 배열로만 답하세요. 형식: [{"title":"안건제목","status":"decided|discussing|deferred","memo":"핵심내용 1-2문장"}]\n\n회의 노트:\n${notes.slice(0,3000)}`
+        }]
+      });
+      const result = await new Promise((resolve, reject) => {
+        const req2 = https.request({
+          hostname: 'api.anthropic.com', path: '/v1/messages', method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'Content-Length': Buffer.byteLength(payload) }
+        }, r => { let d = ''; r.on('data', c => d += c); r.on('end', () => resolve(JSON.parse(d))); });
+        req2.on('error', reject); req2.write(payload); req2.end();
+      });
+      const text = result.content?.[0]?.text || '[]';
+      const match = text.match(/\[[\s\S]*\]/);
+      if (match) agendas = JSON.parse(match[0]);
+    } else {
+      // 폴백: 줄 단위로 간단 추출
+      const lines = notes.split('\n').filter(l => l.trim().length > 10);
+      agendas = lines.slice(0, 10).map(l => ({ title: l.trim().slice(0, 60), status: 'discussing', memo: '' }));
+    }
+
+    // DB에 저장
+    const existing = await db().prepare('SELECT COUNT(*) as cnt FROM meeting_agendas WHERE meeting_id=?').get(req.params.id);
+    let sort = existing?.cnt || 0;
+    for (const ag of agendas) {
+      await db().prepare(`INSERT INTO meeting_agendas (meeting_id, title, status, memo, sort_order) VALUES (?,?,?,?,?)`
+      ).run(req.params.id, ag.title, ag.status || 'discussing', ag.memo || '', sort++);
+    }
+    res.json({ count: agendas.length, agendas });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 // ── 안건 ──────────────────────────────────────────────────────────────
 
 router.post('/:meetingId/agendas', auth, async (req, res) => {

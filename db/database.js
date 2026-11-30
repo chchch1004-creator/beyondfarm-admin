@@ -411,6 +411,7 @@ async function init() {
     attendee_ids TEXT DEFAULT '[]',
     recorder_id INTEGER,
     view_scope TEXT DEFAULT '[]',
+    notes TEXT DEFAULT '',
     created_by INTEGER NOT NULL,
     created_at TEXT DEFAULT (datetime('now','localtime')),
     updated_at TEXT DEFAULT (datetime('now','localtime'))
@@ -569,6 +570,7 @@ async function init() {
     "ALTER TABLE task_templates ADD COLUMN phase TEXT",
     "ALTER TABLE task_templates ADD COLUMN departments TEXT",
     "ALTER TABLE contacts ADD COLUMN custom_values TEXT DEFAULT '{}'",
+    "ALTER TABLE meetings ADD COLUMN notes TEXT DEFAULT ''",
   ];
   for (const sql of newCols) {
     try { await client.execute({ sql, args: [] }); } catch {}
