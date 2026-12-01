@@ -67,8 +67,8 @@ const Board = {
     }
 
     // 공지배너에서 넘어온 경우 해당 글 바로 열기
-    if (params.postId) {
-      await this.showDetail(params.postId);
+    if (this._highlightId) {
+      await this.showDetail(this._highlightId);
     }
 
     // 페이저
