@@ -230,12 +230,55 @@ const Meetings = {
             </div>
             <div id="task-list"></div>
           </div>
-          <div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px;margin-top:10px">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+          <div style="background:#fff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;margin-top:10px">
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;border-bottom:1px solid #f1f5f9">
               <span style="font-size:13px;font-weight:700;color:#1e293b">📋 안건/결정사항</span>
               ${isAdmin ? `<button onclick="Meetings._openAddAgenda()" style="font-size:11px;padding:4px 10px;border:1px solid #e2e8f0;border-radius:6px;background:#f8fafc;cursor:pointer;color:#475569">+ 추가</button>` : ''}
             </div>
             <div id="agenda-list"></div>
+            <!-- 일괄 업무 배정 패널 -->
+            <div id="agenda-assign-panel" style="display:none;border-top:2px solid #2563eb;padding:12px 14px;background:#f8fafc">
+              <div style="font-size:12px;font-weight:700;color:#2563eb;margin-bottom:10px">선택한 안건에 업무 배정</div>
+              <div style="display:flex;flex-direction:column;gap:8px">
+                <div>
+                  <label style="font-size:11px;color:#64748b;display:block;margin-bottom:3px">담당자</label>
+                  <select id="ag-bulk-assignee" class="form-control" style="font-size:13px">
+                    <option value="">미지정</option>
+                  </select>
+                </div>
+                <div>
+                  <label style="font-size:11px;color:#64748b;display:block;margin-bottom:3px">기한</label>
+                  <div style="display:flex;align-items:center;gap:8px">
+                    <input id="ag-bulk-due" type="date" class="form-control" style="font-size:13px;flex:1">
+                    <label style="font-size:12px;white-space:nowrap;display:flex;align-items:center;gap:4px">
+                      <input type="checkbox" id="ag-bulk-nodue" onchange="document.getElementById('ag-bulk-due').disabled=this.checked"> 기한 없음
+                    </label>
+                  </div>
+                </div>
+                <div>
+                  <label style="font-size:11px;color:#64748b;display:block;margin-bottom:3px">완료 기준</label>
+                  <input id="ag-bulk-criteria" class="form-control" style="font-size:13px" placeholder="예: 보고서 제출 완료">
+                </div>
+                <div>
+                  <label style="font-size:11px;color:#64748b;display:block;margin-bottom:3px">우선순위</label>
+                  <select id="ag-bulk-priority" class="form-control" style="font-size:13px">
+                    <option value="low">낮음</option>
+                    <option value="normal" selected>보통</option>
+                    <option value="high">높음</option>
+                  </select>
+                </div>
+                <div style="display:flex;gap:6px;margin-top:4px">
+                  <button onclick="Meetings._bulkAssignTasks()"
+                    style="flex:1;padding:8px;border-radius:7px;border:none;background:#2563eb;color:#fff;font-size:13px;font-weight:700;cursor:pointer">
+                    저장
+                  </button>
+                  <button onclick="Meetings._clearAgendaChecks()"
+                    style="padding:8px 14px;border-radius:7px;border:1px solid #e2e8f0;background:#fff;color:#64748b;font-size:13px;cursor:pointer">
+                    취소
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       </div>`;
@@ -476,22 +519,36 @@ const Meetings = {
     const sc = { discussing:'#2563eb', proposed:'#f59e0b', decided:'#16a34a', deferred:'#94a3b8' };
     const sl = { discussing:'논의중', proposed:'제안', decided:'결정', deferred:'보류' };
     const isAdmin = ['admin','superadmin'].includes(App.user?.role);
+    // 담당자 목록: 참여자 + 회의 생성자, 없으면 전체 직원
+    const m = this._current;
+    let attendeeIds = [];
+    try { attendeeIds = JSON.parse(m.attendee_ids || '[]').map(Number); } catch {}
+    let pool = attendeeIds.length ? this._employees.filter(e => attendeeIds.includes(e.id)) : [...this._employees];
+    // 회의 생성자 추가 (목록에 없으면)
+    if (m.created_by && !pool.find(e => e.id == m.created_by)) {
+      const creator = this._employees.find(e => e.id == m.created_by);
+      if (creator) pool = [creator, ...pool];
+    }
+    // 담당자 select 채우기
+    const sel = document.getElementById('ag-bulk-assignee');
+    if (sel) {
+      sel.innerHTML = '<option value="">미지정</option>' +
+        pool.map(e => `<option value="${e.id}">${this._esc(e.name)}</option>`).join('');
+    }
+
     list.innerHTML = agendas.map((a, i) => `
-      <div style="padding:9px 0;border-bottom:1px solid #f1f5f9">
-        <div style="display:flex;gap:8px;align-items:flex-start">
-          <span style="color:#94a3b8;font-size:11px;min-width:14px;padding-top:2px">${i+1}</span>
-          <div style="flex:1">
-            <div style="font-size:13px;font-weight:600;color:#1e293b">${this._esc(a.title)}</div>
-            ${a.memo ? `<div style="font-size:11px;color:#64748b;margin-top:3px">${this._esc(a.memo)}</div>` : ''}
-            <button onclick="Meetings._openAddTaskFromAgenda(${a.id},${JSON.stringify(a.title).replace(/"/g,'&quot;')})"
-              style="margin-top:5px;font-size:11px;padding:2px 8px;border-radius:5px;border:1px solid #e2e8f0;background:#f8fafc;cursor:pointer;color:#475569">
-              + 업무 배정</button>
-          </div>
-          <div style="display:flex;gap:3px;align-items:center;flex-shrink:0">
-            <span style="font-size:10px;padding:2px 6px;border-radius:9px;font-weight:600;color:${sc[a.status]};background:${sc[a.status]}18">${sl[a.status]||a.status}</span>
-            ${isAdmin ? `<button onclick="Meetings._openEditAgenda(${JSON.stringify(a).replace(/"/g,'&quot;')})" style="color:#94a3b8;background:none;border:none;cursor:pointer;font-size:11px;padding:2px">✎</button>
-            <button onclick="Meetings._deleteAgenda(${a.id})" style="color:#ef4444;background:none;border:none;cursor:pointer;font-size:11px;padding:2px">×</button>` : ''}
-          </div>
+      <div style="padding:9px 12px;border-bottom:1px solid #f1f5f9;display:flex;gap:8px;align-items:flex-start">
+        <input type="checkbox" class="ag-chk" value="${a.id}"
+          onchange="Meetings._onAgendaCheck()"
+          style="margin-top:3px;width:15px;height:15px;cursor:pointer;accent-color:#2563eb;flex-shrink:0">
+        <div style="flex:1;min-width:0">
+          <div style="font-size:13px;font-weight:600;color:#1e293b">${this._esc(a.title)}</div>
+          ${a.memo ? `<div style="font-size:11px;color:#64748b;margin-top:2px">${this._esc(a.memo)}</div>` : ''}
+        </div>
+        <div style="display:flex;gap:3px;align-items:center;flex-shrink:0">
+          <span style="font-size:10px;padding:2px 6px;border-radius:9px;font-weight:600;color:${sc[a.status]};background:${sc[a.status]}18">${sl[a.status]||a.status}</span>
+          ${isAdmin ? `<button onclick="Meetings._openEditAgenda(${JSON.stringify(a).replace(/"/g,'&quot;')})" style="color:#94a3b8;background:none;border:none;cursor:pointer;font-size:11px;padding:2px">✎</button>
+          <button onclick="Meetings._deleteAgenda(${a.id})" style="color:#ef4444;background:none;border:none;cursor:pointer;font-size:11px;padding:2px">×</button>` : ''}
         </div>
       </div>`).join('');
   },
@@ -760,6 +817,48 @@ const Meetings = {
         await this._renderDetail(m.id);
       } catch (e) { Utils.showToast('오류: ' + e.message, 'error'); }
     });
+  },
+
+  // ── 안건 체크박스 / 일괄 배정 ────────────────────────────────────
+  _onAgendaCheck() {
+    const checked = document.querySelectorAll('.ag-chk:checked').length;
+    const panel = document.getElementById('agenda-assign-panel');
+    if (panel) panel.style.display = checked > 0 ? '' : 'none';
+  },
+
+  _clearAgendaChecks() {
+    document.querySelectorAll('.ag-chk').forEach(c => c.checked = false);
+    const panel = document.getElementById('agenda-assign-panel');
+    if (panel) panel.style.display = 'none';
+  },
+
+  async _bulkAssignTasks() {
+    const checkedIds = [...document.querySelectorAll('.ag-chk:checked')].map(c => parseInt(c.value));
+    if (!checkedIds.length) return;
+    const assignee = document.getElementById('ag-bulk-assignee')?.value || null;
+    const noDue = document.getElementById('ag-bulk-nodue')?.checked;
+    const due = document.getElementById('ag-bulk-due')?.value;
+    const criteria = document.getElementById('ag-bulk-criteria')?.value || '';
+    const priority = document.getElementById('ag-bulk-priority')?.value || 'normal';
+    const m = this._current;
+    const agendas = m.agendas || [];
+    try {
+      await Promise.all(checkedIds.map(agendaId => {
+        const agenda = agendas.find(a => a.id === agendaId);
+        return API.post(`/api/meetings/${m.id}/tasks`, {
+          title: agenda?.title || '업무',
+          agenda_id: agendaId,
+          assignee_id: assignee || null,
+          due_date: noDue ? null : (due || null),
+          due_unset: noDue ? 1 : 0,
+          completion_criteria: criteria,
+          priority,
+        });
+      }));
+      this._clearAgendaChecks();
+      await this._renderDetail(m.id);
+      Utils.showToast(`${checkedIds.length}개 업무가 배정됐습니다`);
+    } catch (e) { Utils.showToast('오류: ' + e.message, 'error'); }
   },
 
   _openAddTaskFromAgenda(agendaId, agendaTitle) {
