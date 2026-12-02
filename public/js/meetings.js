@@ -211,6 +211,12 @@ const Meetings = {
             <!-- 녹취록 (읽기 전용, 실시간) -->
             <div id="transcript-area"
               style="min-height:280px;max-height:400px;overflow-y:auto;padding:12px 14px;font-size:13px;line-height:1.8;color:#374151"></div>
+            <!-- 음성 AI 추출 -->
+            ${isAdmin ? `<div style="padding:8px 14px;border-top:1px solid #f1f5f9;text-align:right">
+              <button id="btn-extract-transcript" onclick="Meetings._extractAgendasFromTranscript()"
+                style="font-size:12px;padding:5px 12px;border-radius:6px;border:1px solid #0891b2;background:#f0f9ff;cursor:pointer;color:#0891b2;font-weight:600">
+                ✨ 음성에서 안건 추출</button>
+            </div>` : ''}
           </div>
 
         </div>
@@ -370,14 +376,14 @@ const Meetings = {
     if (st) st.textContent = '🔴 녹음 중';
 
     const myName = App.user?.name || '화자';
-    let pendingFinal = '';
 
     rec.onresult = (e) => {
+      // isFinal인 새 결과만 처리 (resultIndex 이후만, 중복 방지)
+      let finalText = '';
       let interimText = '';
       for (let i = e.resultIndex; i < e.results.length; i++) {
-        const t = e.results[i][0].transcript;
-        if (e.results[i].isFinal) pendingFinal += t;
-        else interimText = t;
+        if (e.results[i].isFinal) finalText += e.results[i][0].transcript;
+        else interimText = e.results[i][0].transcript;
       }
       // interim 미리보기
       const iw = document.getElementById('rec-interim-wrap');
@@ -388,14 +394,11 @@ const Meetings = {
       } else {
         if (iw) iw.style.display = 'none';
       }
-      // 확정 텍스트 → 서버 저장 (WebSocket으로 전체 기기에 브로드캐스트)
-      if (pendingFinal) {
-        const text = pendingFinal.trim();
-        pendingFinal = '';
+      // 확정 텍스트 → 서버 저장
+      if (finalText.trim()) {
+        const text = finalText.trim();
         const now = new Date().toISOString().replace('T', ' ').slice(0, 19);
-        // 본인 화면에 즉시 표시
         this._appendEntryToView({ speaker_name: myName, text, recorded_at: now });
-        // 서버에 저장 (다른 기기에 ws 브로드캐스트)
         API.post(`/api/meetings/${this._current.id}/transcript/entries`, { text, recorded_at: now }).catch(() => {});
       }
     };
@@ -448,6 +451,20 @@ const Meetings = {
     }
   },
 
+  // ── 음성 녹취 AI 안건 추출 ────────────────────────────────────────
+  async _extractAgendasFromTranscript() {
+    const btn = document.getElementById('btn-extract-transcript');
+    if (btn) { btn.textContent = '분석 중...'; btn.disabled = true; }
+    try {
+      const r = await API.post(`/api/meetings/${this._current.id}/extract-agendas-from-transcript`, {});
+      Utils.showToast(`음성에서 안건 ${r.count}개가 추출됐습니다`);
+      await this._renderDetail(this._current.id);
+    } catch (e) {
+      Utils.showToast('추출 실패: ' + e.message, 'error');
+      if (btn) { btn.textContent = '✨ 음성에서 안건 추출'; btn.disabled = false; }
+    }
+  },
+
   // ── 안건 렌더링 ────────────────────────────────────────────────────
   _renderAgendas(agendas) {
     const list = document.getElementById('agenda-list');
@@ -466,6 +483,9 @@ const Meetings = {
           <div style="flex:1">
             <div style="font-size:13px;font-weight:600;color:#1e293b">${this._esc(a.title)}</div>
             ${a.memo ? `<div style="font-size:11px;color:#64748b;margin-top:3px">${this._esc(a.memo)}</div>` : ''}
+            <button onclick="Meetings._openAddTaskFromAgenda(${a.id},${JSON.stringify(a.title).replace(/"/g,'&quot;')})"
+              style="margin-top:5px;font-size:11px;padding:2px 8px;border-radius:5px;border:1px solid #e2e8f0;background:#f8fafc;cursor:pointer;color:#475569">
+              + 업무 배정</button>
           </div>
           <div style="display:flex;gap:3px;align-items:center;flex-shrink:0">
             <span style="font-size:10px;padding:2px 6px;border-radius:9px;font-weight:600;color:${sc[a.status]};background:${sc[a.status]}18">${sl[a.status]||a.status}</span>
@@ -738,6 +758,48 @@ const Meetings = {
           priority: document.getElementById('t-priority').value,
         });
         await this._renderDetail(m.id);
+      } catch (e) { Utils.showToast('오류: ' + e.message, 'error'); }
+    });
+  },
+
+  _openAddTaskFromAgenda(agendaId, agendaTitle) {
+    const m = this._current;
+    let attendeeIds = [];
+    try { attendeeIds = JSON.parse(m.attendee_ids || '[]').map(Number); } catch {}
+    const pool = attendeeIds.length ? this._employees.filter(e => attendeeIds.includes(e.id)) : this._employees;
+    const empOpts = pool.map(e => `<option value="${e.id}">${this._esc(e.name)}</option>`).join('');
+    Utils.modal(`업무 배정 — ${agendaTitle}`, `
+      <div style="font-size:12px;color:#64748b;margin-bottom:12px;padding:8px 10px;background:#f8fafc;border-radius:6px">📋 ${this._esc(agendaTitle)}</div>
+      <div class="form-group"><label>업무 제목 *</label><input id="ta-title" class="form-control" value="${this._esc(agendaTitle)}"></div>
+      <div class="form-group"><label>담당자</label><select id="ta-assignee" class="form-control"><option value="">미지정</option>${empOpts}</select></div>
+      <div class="form-group">
+        <label style="display:flex;align-items:center;gap:8px">기한
+          <label style="font-size:12px;font-weight:400;display:flex;align-items:center;gap:4px"><input type="checkbox" id="ta-noDue" onchange="document.getElementById('ta-due').disabled=this.checked"> 기한 없음</label></label>
+        <input id="ta-due" type="date" class="form-control">
+      </div>
+      <div class="form-group"><label>완료 기준</label><input id="ta-criteria" class="form-control" placeholder="예: 거래처 확인 메일 수신"></div>
+      <div class="form-group"><label>우선순위</label>
+        <select id="ta-priority" class="form-control"><option value="low">낮음</option><option value="normal" selected>보통</option><option value="high">높음</option></select></div>
+    `, async () => {
+      const title = document.getElementById('ta-title')?.value.trim();
+      const assignee = document.getElementById('ta-assignee')?.value;
+      const noDue = document.getElementById('ta-noDue')?.checked;
+      const due = document.getElementById('ta-due')?.value;
+      const criteria = document.getElementById('ta-criteria')?.value;
+      const priority = document.getElementById('ta-priority')?.value;
+      Utils.closeModal();
+      if (!title) return Utils.showToast('업무 제목을 입력하세요', 'error');
+      try {
+        await API.post(`/api/meetings/${m.id}/tasks`, {
+          title, agenda_id: agendaId,
+          assignee_id: assignee || null,
+          due_date: noDue ? null : (due || null),
+          due_unset: noDue ? 1 : 0,
+          completion_criteria: criteria || '',
+          priority: priority || 'normal',
+        });
+        await this._renderDetail(m.id);
+        Utils.showToast('업무가 배정됐습니다');
       } catch (e) { Utils.showToast('오류: ' + e.message, 'error'); }
     });
   },
