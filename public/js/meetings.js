@@ -241,10 +241,8 @@ const Meetings = {
               <div style="font-size:12px;font-weight:700;color:#2563eb;margin-bottom:10px">선택한 안건에 업무 배정</div>
               <div style="display:flex;flex-direction:column;gap:8px">
                 <div>
-                  <label style="font-size:11px;color:#64748b;display:block;margin-bottom:3px">담당자</label>
-                  <select id="ag-bulk-assignee" class="form-control" style="font-size:13px">
-                    <option value="">미지정</option>
-                  </select>
+                  <label style="font-size:11px;color:#64748b;display:block;margin-bottom:5px">담당자 (복수 선택 가능)</label>
+                  <div id="ag-bulk-assignees" style="display:flex;flex-wrap:wrap;gap:6px 10px;padding:8px 10px;border:1px solid #e2e8f0;border-radius:7px;background:#fff;max-height:120px;overflow-y:auto"></div>
                 </div>
                 <div>
                   <label style="font-size:11px;color:#64748b;display:block;margin-bottom:3px">기한</label>
@@ -529,11 +527,15 @@ const Meetings = {
       const creator = this._employees.find(e => e.id == m.created_by);
       if (creator) pool = [creator, ...pool];
     }
-    // 담당자 select 채우기
-    const sel = document.getElementById('ag-bulk-assignee');
-    if (sel) {
-      sel.innerHTML = '<option value="">미지정</option>' +
-        pool.map(e => `<option value="${e.id}">${this._esc(e.name)}</option>`).join('');
+    // 담당자 체크박스 채우기
+    const assigneeBox = document.getElementById('ag-bulk-assignees');
+    if (assigneeBox) {
+      assigneeBox.innerHTML = pool.map(e =>
+        `<label style="display:flex;align-items:center;gap:5px;font-size:13px;cursor:pointer;white-space:nowrap">
+          <input type="checkbox" class="ag-assignee-chk" value="${e.id}" style="accent-color:#2563eb;width:14px;height:14px">
+          ${this._esc(e.name)}
+        </label>`
+      ).join('');
     }
 
     list.innerHTML = agendas.map((a, i) => `
@@ -835,29 +837,35 @@ const Meetings = {
   async _bulkAssignTasks() {
     const checkedIds = [...document.querySelectorAll('.ag-chk:checked')].map(c => parseInt(c.value));
     if (!checkedIds.length) return;
-    const assignee = document.getElementById('ag-bulk-assignee')?.value || null;
+    const assigneeIds = [...document.querySelectorAll('.ag-assignee-chk:checked')].map(c => parseInt(c.value));
     const noDue = document.getElementById('ag-bulk-nodue')?.checked;
     const due = document.getElementById('ag-bulk-due')?.value;
     const criteria = document.getElementById('ag-bulk-criteria')?.value || '';
     const priority = document.getElementById('ag-bulk-priority')?.value || 'normal';
     const m = this._current;
     const agendas = m.agendas || [];
+    // 안건 × 담당자 조합으로 각각 업무 생성 (담당자 없으면 미지정으로 1건)
+    const targets = checkedIds.flatMap(agendaId => {
+      const agenda = agendas.find(a => a.id === agendaId);
+      const title = agenda?.title || '업무';
+      if (assigneeIds.length === 0) return [{ agendaId, title, assigneeId: null }];
+      return assigneeIds.map(aid => ({ agendaId, title, assigneeId: aid }));
+    });
     try {
-      await Promise.all(checkedIds.map(agendaId => {
-        const agenda = agendas.find(a => a.id === agendaId);
-        return API.post(`/api/meetings/${m.id}/tasks`, {
-          title: agenda?.title || '업무',
-          agenda_id: agendaId,
-          assignee_id: assignee || null,
+      await Promise.all(targets.map(t =>
+        API.post(`/api/meetings/${m.id}/tasks`, {
+          title: t.title,
+          agenda_id: t.agendaId,
+          assignee_id: t.assigneeId,
           due_date: noDue ? null : (due || null),
           due_unset: noDue ? 1 : 0,
           completion_criteria: criteria,
           priority,
-        });
-      }));
+        })
+      ));
       this._clearAgendaChecks();
       await this._renderDetail(m.id);
-      Utils.showToast(`${checkedIds.length}개 업무가 배정됐습니다`);
+      Utils.showToast(`${targets.length}개 업무가 배정됐습니다`);
     } catch (e) { Utils.showToast('오류: ' + e.message, 'error'); }
   },
 
